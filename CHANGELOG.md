@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- `--min-rate TOPIC:HZ` (repeatable): a minimum rate for any topic, any message type; `MIN_RATE` when more than 5% under it, `MIN_RATE_SILENT` when nothing arrives. Unlike `--expect` it is a floor, not a normal value with a 2x band. Unit-tested and run live against a few fake publishers; not yet on a real robot or sim.
 - Fix: a hung or paused lifecycle server is no longer reported healthy. The doctor kept the last `active` state when `get_state` stopped replying; it now reports `NODE_UNRESPONSIVE` after 6 s. With `--once`, watch at least 10 s to catch it. Found by pausing each node of a fake Nav2 graph; not yet run against a real Nav2 stack.
 - New `SPEED_LIMIT_UNHEARD`: a `nav2_msgs/SpeedLimit` topic has a publisher but `controller_server` listens elsewhere. Found in a robot config where only the costmap filter set `speed_limit_topic`. Unit-tested, and run live against two fake nodes; not yet against a real Nav2 stack.
 - New `FILTER_BELOW_MIN_SPEED`: compares the lowest percent limit in a speed mask with DWB `min_speed_xy` / `min_speed_theta`. From reading the Humble DWB source (min speeds are not scaled). Unit-tested, not yet run live.

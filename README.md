@@ -68,6 +68,7 @@ ERROR [COSTMAP_STALE] local costmap not updating (3.8s) - usually a TF or scan p
 | `AMCL_UNCERTAIN` | warn | `/amcl_pose` covariance above 0.5 m^2, so the robot is poorly localised |
 | `NO_PROGRESS` | warn | a goal is active but odometry shows the robot hasn't moved (15 s, 0.1 m by default) |
 | `RATE_DROP` / `RATE_SPIKE` | warn | with `--baseline`: a stream runs below half or above double the rate learned by `--learn` |
+| `MIN_RATE` / `MIN_RATE_SILENT` | warn / error | with `--min-rate`: a topic runs more than 5% under its floor, or sends nothing (a warning during the startup grace) |
 | `FILTER_BAD_LIMIT` / `FILTER_MOSTLY_SLOW` | warn | a speed mask has cells Nav2 reads as no limit, or half of it is below 25% speed (often an inverted mask) |
 | `SPEED_LIMIT_UNHEARD` | warn | a speed limit is published on a topic `controller_server` does not subscribe to, so speed zones have no effect |
 | `FILTER_BELOW_MIN_SPEED` | warn | a speed mask can limit DWB's max speed under its minimum speed, so motions (or all samples) are rejected |
@@ -96,6 +97,14 @@ nav2_doctor --expect scan:10 --expect odom:20             # no learning: state t
 nav2_doctor --learn 60 --baseline-file my_robot.json      # on a healthy robot: writes the normal rate of each stream
 nav2_doctor --baseline --baseline-file my_robot.json      # later: RATE_DROP / RATE_SPIKE when a stream is below half or above double normal
 ```
+
+For a hard floor on any topic, use `--min-rate` instead:
+
+```bash
+nav2_doctor --min-rate /scan:10 --min-rate /camera/image_raw:15
+```
+
+It subscribes to the named topic whatever its type, and reports only after one full window (6 s, or five periods for slow topics), so give `--once` more than that. The count is what this Python node receives, so large or very fast topics can read low: in a test, a 0.9 MB image published best-effort at 15 Hz read 11.6 to 14.2 Hz and was flagged. Set the floor with that margin, or check such topics with `ros2 topic hz`.
 
 The rate is the median messages per second (so bursts and a few stalls do not skew it); there is no model and no training data, and each finding states the learned number it is compared with. A silent stream is still reported by the stale checks, not here. Re-learn after you change a driver or a bridge setting on purpose.
 

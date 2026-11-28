@@ -53,6 +53,8 @@ HINTS = {
     'NO_CMD_VEL': 'controller_server isn\'t producing output; check its log and that the goal checker/plugins loaded',
     'RATE_DROP': 'a stream is much slower than this robot\'s learned normal: check CPU load, a throttled bridge or a degraded driver; re-learn with --learn if the change is intended',
     'RATE_SPIKE': 'a stream is much faster than this robot\'s learned normal: a duplicate publisher or a changed driver setting; re-learn with --learn if intended',
+    'MIN_RATE': 'a topic is below the rate you set with --min-rate: check the publisher\'s CPU load, bridge throttling or driver settings; `ros2 topic hz <topic>`',
+    'MIN_RATE_SILENT': 'nothing arrives on a topic named with --min-rate: check the name and namespace, `ros2 topic info <topic> -v` (publisher and QoS)',
     'CMD_ZERO': 'planner or controller failed; check bt_navigator and controller_server logs, clear costmaps',
     'NO_PROGRESS': 'check progress_checker params and for an obstacle; see recovery behaviours in the BT log',
     'AMCL_UNCERTAIN': 'publish /initialpose in RViz, check the map matches the world, and that /scan is reaching AMCL',
@@ -162,6 +164,7 @@ class Doctor:
         self.last = {}           # stream name -> last receipt time
         self.arrivals = {}       # stream name -> recent receipt times (for baselines)
         self.baseline = None     # learned per-robot rates (see baseline.py), or None
+        self.min_rates = None    # min_rate.Monitor for --min-rate topics, or None
         self.tf_edges = {}       # (parent, child) -> last receipt time
         self.static_edges = set()   # (parent, child) from /tf_static: published once, never stale
         self.lifecycle = {}      # node -> state label or None (unreachable)
@@ -391,7 +394,22 @@ class Doctor:
         if self.baseline:
             from nav2_doctor import baseline as bl
             f.extend(Finding(lv, code, msg) for lv, code, msg in bl.check(self.baseline, self.arrivals, now))
+        if self.min_rates:
+            low = self._min_rate_findings(now)
+            if low:      # a stated floor that is missed is not a healthy robot
+                f = [x for x in f if x.code != 'HEALTHY'] + low
         return f
+
+    def _min_rate_findings(self, now):
+        starting = self.min_rates.since is None or now - self.min_rates.since < self.startup_s
+        out = []
+        for topic, rate, floor in self.min_rates.check(now):
+            if rate is None:
+                out.append(Finding('WARN' if starting else 'ERROR', 'MIN_RATE_SILENT',
+                                   f'{topic}: no messages, minimum is {floor:g} Hz'))
+            else:
+                out.append(Finding('WARN', 'MIN_RATE', f'{topic} runs at {rate:.2f} Hz, minimum is {floor:g} Hz'))
+        return out
 
     def _diagnose(self, now):
         f = []
@@ -711,6 +729,9 @@ def main(argv=None):
     ap.add_argument('--expect', action='append', default=[], metavar='STREAM:HZ',
                     help='expected rate for a stream, e.g. --expect scan:10 (repeatable); flags it when far slower/faster, '
                          'no --learn needed, overrides a learned value')
+    ap.add_argument('--min-rate', action='append', default=[], metavar='TOPIC:HZ',
+                    help='minimum rate for any topic, e.g. --min-rate /scan:10 (repeatable); names without a leading slash '
+                         'go under --ns. Needs one window (6 s, longer below 0.83 Hz) before it reports')
     ap.add_argument('--baseline', action='store_true', help='also flag streams far slower or faster than the learned baseline')
     ap.add_argument('--ready', nargs='?', type=float, const=10.0, default=None, metavar='SECS',
                     help='pre-flight: watch SECS (default 10), print hints and a READY / NOT READY verdict; '
@@ -738,6 +759,14 @@ def main(argv=None):
             ap.error(str(e))
         d.baseline = {**(d.baseline or {}), **expected}
         print('[nav2_doctor] expecting rates: ' + ', '.join(f'{k}={v["hz"]:g} Hz' for k, v in sorted(expected.items())))
+    if args.min_rate:
+        from nav2_doctor import min_rate as mr
+        try:
+            d.min_rates = mr.Monitor(mr.parse(args.min_rate, args.ns))
+        except ValueError as e:
+            ap.error(str(e))
+        print('[nav2_doctor] minimum rates: ' + ', '.join(f'{t}={h:g} Hz' for t, h in sorted(d.min_rates.floors.items())),
+              file=sys.stderr, flush=True)
     if args.learn:
         args.once = args.learn
     clock = time.monotonic
@@ -921,6 +950,28 @@ def main(argv=None):
             if info['mask']:
                 d.filter_pubs[info['mask']] = len(node.get_publishers_info_by_topic(info['mask']))
     node.create_timer(2.0, discover_filters)
+
+    min_subs = {}
+
+    def discover_min_rate_topics():
+        # subscribe once the type is known; raw so any message type works without being deserialised
+        types = dict(node.get_topic_names_and_types())
+        for topic in d.min_rates.floors:
+            if topic in min_subs or not types.get(topic):
+                continue
+            try:
+                cls = get_message(types[topic][0])
+            except (AttributeError, ImportError, ModuleNotFoundError, ValueError) as e:
+                node.get_logger().warn(f'--min-rate {topic}: cannot load type {types[topic][0]}: {e}', once=True)
+                continue
+            qos = QoSProfile(depth=100, reliability=ReliabilityPolicy.BEST_EFFORT)   # matches either publisher kind
+            min_subs[topic] = node.create_subscription(
+                cls, topic, lambda _m, topic=topic: d.min_rates.seen(topic, clock()), qos, raw=True)
+    if d.min_rates:
+        from rclpy.qos import ReliabilityPolicy
+        from rosidl_runtime_py.utilities import get_message
+        d.min_rates.start(clock())
+        node.create_timer(0.5, discover_min_rate_topics)
 
     fparam_cli = node.create_client(GetParameters, f'{ns}/local_costmap/local_costmap/get_parameters')
 
