@@ -50,8 +50,10 @@ class FakeNav2(Node):
         if cfg.get('subscriber', True):   # stands in for the base driver
             self.create_subscription(Twist, f'{ns}/cmd_vel', lambda m: None, 10)
         self.st_pub = self.create_publisher(GoalStatusArray, f'{ns}/navigate_to_pose/_action/status', 10)
+        self.silent = Node('fake_hung')   # never spun: its service is discoverable but never answers
         for n in NODES:
-            self.create_service(GetState, f'{ns}/{n}/get_state', lambda rq, rs, n=n: self._state(n, rs))
+            owner = self.silent if cfg.get('hung') == n else self
+            owner.create_service(GetState, f'{ns}/{n}/get_state', lambda rq, rs, n=n: self._state(n, rs))
         if cfg.get('filter'):   # 'no_mask': filter info only; 'ok': info and the (latched) mask
             latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
             self.info_pub = self.create_publisher(CostmapFilterInfo, f'{ns}/costmap_filter_info', latched)
@@ -139,7 +141,7 @@ def run(cfg, args=(), secs=8):
                             '--startup-grace', '0', *args],
                            capture_output=True, text=True, env=env, cwd=ROOT, timeout=secs + 30)
     finally:
-        ex.shutdown(); th.join(2); node.destroy_node(); rclpy.shutdown()
+        ex.shutdown(); th.join(2); node.silent.destroy_node(); node.destroy_node(); rclpy.shutdown()
     out = re.sub(r'\x1b\[[0-9;]*m', '', p.stdout)
     run.diag = node.diag
     return set(re.findall(r'\[([A-Z_]+)\]', out)), p.returncode, out
@@ -173,6 +175,11 @@ def test_scan_dies():
 def test_inactive_node():
     codes, rc, out = run({'inactive': 'controller_server'})
     assert 'NODE_INACTIVE' in codes and rc == 1, out
+
+
+def test_hung_node():
+    codes, rc, out = run({'cmd': 'move', 'hung': 'planner_server'}, secs=11)
+    assert 'NODE_UNRESPONSIVE' in codes and 'planner_server' in out and rc == 1, out
 
 
 def test_goal_flapping():

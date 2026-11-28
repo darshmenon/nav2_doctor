@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Fix: a hung or paused lifecycle server is no longer reported healthy. The doctor kept the last `active` state when `get_state` stopped replying; it now reports `NODE_UNRESPONSIVE` after 6 s. With `--once`, watch at least 10 s to catch it. Found by pausing each node of a fake Nav2 graph; not yet run against a real Nav2 stack.
 - New `SPEED_LIMIT_UNHEARD`: a `nav2_msgs/SpeedLimit` topic has a publisher but `controller_server` listens elsewhere. Found in a robot config where only the costmap filter set `speed_limit_topic`. Unit-tested, and run live against two fake nodes; not yet against a real Nav2 stack.
 - New `FILTER_BELOW_MIN_SPEED`: compares the lowest percent limit in a speed mask with DWB `min_speed_xy` / `min_speed_theta`. From reading the Humble DWB source (min speeds are not scaled). Unit-tested, not yet run live.
 - New `FILTER_BAD_LIMIT` / `FILTER_MOSTLY_SLOW`: grade speed-filter mask values with the filter's base/multiplier. Added after finding inverted speed masks (`map_server` scale mode reads black as 100). Unit-tested.
