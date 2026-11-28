@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        distro: [humble, jazzy]
+        distro: [humble, jazzy, lyrical]
     container: ros:${{ matrix.distro }}-ros-base
     steps:
       - uses: actions/checkout@v4
