@@ -27,16 +27,6 @@ nav2_doctor --once 10                          # watch for 10 s, then one report
 
 It only reads from the running system. Exit code 1 means it found an error.
 
-## How it compares
-
-| Tool | Use it when |
-|---|---|
-| **nav2_doctor** | a Nav2 robot is not moving and you want a likely cause, from outside, with no code changes |
-| [`ros2 doctor`](https://github.com/ros2/ros2cli) | you want to check the ROS 2 installation and system setup |
-| [ros/diagnostics](https://github.com/ros/diagnostics) | your own nodes report their health on `/diagnostics` and you want it collected |
-| [ros2_medkit](https://github.com/selfpatch/ros2_medkit) | you want a diagnostics REST API with tracked faults, history and rosbag snapshots |
-nav2_doctor is a small command-line check, tested mostly in simulation and on fake graphs. It keeps no fault history, and a report with no errors does not prove the robot is healthy. It can publish to `/diagnostics` if you ask (`--diagnostics`), so it can be used alongside the tools above.
-
 ## Install
 
 nav2_doctor needs a ROS 2 environment (Humble, Jazzy or Lyrical; on Lyrical it is checked by CI only): `rclpy` comes from the ROS install, not from PyPI. Source ROS first (`source /opt/ros/<distro>/setup.bash`), then either install it with pip into that same environment or build it in a colcon workspace. Without ROS the command prints a short message and exits with code 2.
