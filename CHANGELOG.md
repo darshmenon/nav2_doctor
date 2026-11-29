@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## 0.8.1
+- README adds a quickstart and a comparison; PyPI page images fixed. No code changes.
+
 ## 0.8.0
 - Builds and passes its tests on ROS 2 Lyrical in CI, next to Humble and Jazzy (not yet run against a live Nav2 stack on Lyrical).
 - `--min-rate TOPIC:HZ` (repeatable): a minimum rate for any topic, any message type; `MIN_RATE` when more than 5% under it, `MIN_RATE_SILENT` when nothing arrives. Unlike `--expect` it is a floor, not a normal value with a 2x band. Unit-tested and run live against a few fake publishers; not yet on a real robot or sim.
