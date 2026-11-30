@@ -826,3 +826,38 @@ def test_speed_limit_graph_reads_only_this_robot(ns):
     node = N(get_topic_names_and_types=lambda: [(t, ['nav2_msgs/msg/SpeedLimit']) for t in pubs] + [('/scan', ['x'])],
              get_publishers_info_by_topic=pubs.__getitem__, get_subscriptions_info_by_topic=subs.__getitem__)
     assert speed_limit_graph(node, ns) == ([mine], [f'{ns}/speed_limit'])
+
+
+def test_two_masks_on_one_info_topic_are_flagged():
+    d = healthy()
+    d.filter_info('/costmap_filter_info', '/keepout_mask', 0.0, ftype=0)
+    d.filter_info('/costmap_filter_info', '/speed_mask', 0.1, ftype=1, base=100.0, multiplier=-1.0)
+    assert 'FILTER_INFO_SHARED' in codes(d, 1.0)
+
+
+def test_separate_info_topics_or_repeated_info_are_not_shared():
+    d = healthy()
+    d.filter_info('/keepout_info', '/keepout_mask', 0.0, ftype=0)
+    d.filter_info('/speed_info', '/speed_mask', 0.0, ftype=1, base=100.0, multiplier=-1.0)
+    d.filter_info('/speed_info', '/speed_mask', 5.0, ftype=1, base=100.0, multiplier=-1.0)
+    assert 'FILTER_INFO_SHARED' not in codes(d, 6.0)
+
+
+def test_mask_identical_to_map_is_flagged_and_a_real_mask_is_not():
+    from nav2_doctor.doctor import grid_sig
+
+    class G:
+        class info:
+            width, height, resolution = 4, 2, 0.05
+        def __init__(self, data):
+            self.data = data
+    walls = G([0, 100, 100, 0, -1, 0, 100, 0])
+    d = healthy()
+    d.filter_info('/k', '/km', 0.0, ftype=0)
+    d.map_msg(3, 0.0, grid_sig(walls))
+    d.filter_mask('/km', walls.data, '/k', grid_sig(walls))
+    assert 'FILTER_MASK_IS_MAP' in codes(d, 1.0)
+    d.filter_mask('/km', [0] * 8, '/k', grid_sig(G([0] * 8)))
+    assert 'FILTER_MASK_IS_MAP' not in codes(d, 1.0)
+    d.filter_mask('/km', [0, 100, 0, 0, 0, 0, 0, 0], '/k', grid_sig(G([0, 100, 0, 0, 0, 0, 0, 0])))
+    assert 'FILTER_MASK_IS_MAP' not in codes(d, 1.0)

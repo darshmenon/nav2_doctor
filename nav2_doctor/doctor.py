@@ -36,6 +36,15 @@ DRIVE_S = 5.0         # cmd_vel non-zero this long with no odom movement => CMD_
 SKEW_S = 1.0           # TF stamp vs wall clock difference that counts as clock skew
 
 
+def grid_sig(g):
+    """Identity of an OccupancyGrid for equality checks; None if it has no occupied cell (nothing to compare)."""
+    import zlib
+    data = bytes(v & 0xFF for v in g.data)
+    if not any(0 < v < 128 for v in data):
+        return None
+    return (g.info.width, g.info.height, round(g.info.resolution, 4), zlib.crc32(data))
+
+
 HINTS = {
     'TF_NONE': 'check ROS_DOMAIN_ID/--ns; is robot_state_publisher or the driver running? try `ros2 topic list | grep tf`',
     'TF_FREEZE': 'check the TF publisher (sim paused? driver crashed?) with `ros2 run tf2_ros tf2_monitor`',
@@ -70,6 +79,8 @@ HINTS = {
     'INFLATION_SMALL': 'raise inflation_layer.inflation_radius above robot_radius (or footprint circumradius)',
     'RECOVERY_LOOP': 'find what keeps failing planning/control: read planner/controller logs, check costmap for phantom obstacles, loosen goal tolerance',
     'FILTER_NO_MASK': 'start nav2_map_server for the filter mask (and make it active in the lifecycle manager); `ros2 topic info <mask topic> -v` shows the publisher',
+    'FILTER_INFO_SHARED': 'give every filter its own info topic (filter_info_topic in the costmap and in each costmap_filter_info_server)',
+    'FILTER_MASK_IS_MAP': 'check the mask server\'s yaml_filename (launch substitution / params file); the mask should be its own file',
     'FILTER_BAD_LIMIT': 'check the mask encoding and base/multiplier: in map_server scale mode black pixels are 100 and white are 0',
     'FILTER_BELOW_MIN_SPEED': 'raise the mask speed floor to at least min_speed/max_speed (for both xy and theta), or lower DWB min_speed_xy / min_speed_theta',
     'FILTER_MOSTLY_SLOW': 'view the mask in RViz; in map_server scale mode black pixels are 100 and white are 0, so a mask written the other way round slows free ground',
@@ -188,6 +199,9 @@ class Doctor:
         self.ever_goal = False      # a goal was ever active/cancelled/aborted
         self.filter_infos = {}      # CostmapFilterInfo topic -> {'mask': mask topic, 'since': first seen}
         self.filter_mask_seen = set()   # mask topics a message was received on
+        self.filter_info_masks = {}     # CostmapFilterInfo topic -> every distinct mask topic announced on it
+        self.map_sig = None             # signature of the newest /map grid (see grid_sig)
+        self.mask_sigs = {}             # mask topic -> signature of its newest grid
         self.filter_pubs = {}       # mask topic -> number of publishers
         self.filter_stats = {}      # speed mask topic -> (fraction invalid, fraction below SLOW_PCT)
         self.filter_min_limit = {}  # percent speed mask topic -> lowest limit it can set (%)
@@ -250,9 +264,10 @@ class Doctor:
         """A /tf_static edge (e.g. a fixed map->odom when localization is static): counts as present, never stale."""
         self.static_edges.add((parent.lstrip('/'), child.lstrip('/')))
 
-    def filter_mask(self, topic, data, info_topic):
+    def filter_mask(self, topic, data, info_topic, sig=None):
         """Check a speed filter's mask values: Nav2 turns each non-zero cell into `base + multiplier * value`."""
         self.filter_mask_seen.add(topic)
+        self.mask_sigs[topic] = sig
         fi = self.filter_infos.get(info_topic, {})
         if fi.get('type') not in (1, 2):    # 1 = speed in percent, 2 = absolute m/s; keepout masks have nothing to grade
             return
@@ -281,6 +296,8 @@ class Doctor:
     def filter_info(self, info_topic, mask_topic, now, ftype=None, base=0.0, multiplier=1.0):
         """A costmap filter info message (nav2_msgs/CostmapFilterInfo): says which topic carries the filter mask."""
         self.seen('filter_info', now)
+        if mask_topic:
+            self.filter_info_masks.setdefault(info_topic, set()).add(mask_topic)
         fi = self.filter_infos.setdefault(info_topic, {'mask': mask_topic, 'since': now})
         fi.update(mask=mask_topic, type=ftype, base=base, multiplier=multiplier)
 
@@ -323,8 +340,9 @@ class Doctor:
         if tf is not None:
             self.tf_stamp = tf
 
-    def map_msg(self, free_cells, now):
+    def map_msg(self, free_cells, now, sig=None):
         self.seen('map', now)
+        self.map_sig = sig
         if self.map_hist:
             last = self.map_hist[-1][1]
             if last - free_cells >= MAP_RESET_CELLS and free_cells < last / 2:
@@ -571,6 +589,17 @@ class Doctor:
                 f.append(Finding('WARN', 'FILTER_NO_MASK',
                                  f'costmap filter {info} points at mask topic {mask} but nothing publishes it - '
                                  'the filter is inert (keepout / speed zones are not applied)'))
+        for info, masks in self.filter_info_masks.items():
+            if len(masks) > 1:    # each filter needs its own info topic: the later message replaces the earlier
+                f.append(Finding('WARN', 'FILTER_INFO_SHARED',
+                                 f'{info} announces several masks ({", ".join(sorted(masks))}) - filters sharing one '
+                                 'info topic overwrite each other, so all but one are inert or misconfigured'))
+        if self.map_sig is not None:
+            for mask, sig in self.mask_sigs.items():
+                if sig == self.map_sig:
+                    f.append(Finding('WARN', 'FILTER_MASK_IS_MAP',
+                                     f'filter mask {mask} is identical to the /map grid - the mask server was given '
+                                     'the navigation map instead of the mask file, so no zones are marked'))
         for mask, (invalid, slow) in self.filter_stats.items():
             if invalid > 0:
                 f.append(Finding('WARN', 'FILTER_BAD_LIMIT',
@@ -833,7 +862,7 @@ def main(argv=None):
     from rclpy.qos import DurabilityPolicy
     mapq = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
     node.create_subscription(OccupancyGrid, f'{ns}/map',
-                             lambda m: d.map_msg(sum(1 for v in m.data if v == 0), clock()), mapq)
+                             lambda m: d.map_msg(sum(1 for v in m.data if v == 0), clock(), grid_sig(m)), mapq)
     node.create_subscription(Twist, f'{ns}/cmd_vel',
                              lambda m: d.cmd(m.linear.x, m.angular.z, clock()), sd)
     node.create_subscription(Twist, f'{ns}/cmd_vel_nav', lambda m: d.cmd_nav(clock()), sd)
@@ -925,6 +954,7 @@ def main(argv=None):
 
     # costmap filters (keepout, speed zones): find the CostmapFilterInfo topics, then check each mask has a publisher
     filter_subs = {}
+    info_q = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
     try:
         from nav2_msgs.msg import CostmapFilterInfo
     except ImportError:    # nav2_msgs not installed: skip the filter checks
@@ -945,8 +975,9 @@ def main(argv=None):
                     d.filter_info(t, mask, clock(), m.type, m.base, m.multiplier)
                     if mask and mask not in filter_subs:
                         filter_subs[mask] = node.create_subscription(
-                            OccupancyGrid, mask, lambda g, mask=mask, t=t: d.filter_mask(mask, g.data, t), mapq)
-                filter_subs[t] = node.create_subscription(CostmapFilterInfo, t, on_info, mapq)
+                            OccupancyGrid, mask, lambda g, mask=mask, t=t: d.filter_mask(mask, g.data, t, grid_sig(g)), mapq)
+                # depth > 1: two servers sharing this topic each send a latched sample and a depth-1 queue keeps only one
+                filter_subs[t] = node.create_subscription(CostmapFilterInfo, t, on_info, info_q)
         for info in d.filter_infos.values():
             if info['mask']:
                 d.filter_pubs[info['mask']] = len(node.get_publishers_info_by_topic(info['mask']))

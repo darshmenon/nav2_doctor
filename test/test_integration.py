@@ -58,6 +58,16 @@ class FakeNav2(Node):
             latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
             self.info_pub = self.create_publisher(CostmapFilterInfo, f'{ns}/costmap_filter_info', latched)
             self.info_pub.publish(CostmapFilterInfo(filter_mask_topic=f'{ns}/keepout_mask'))
+            if cfg['filter'] == 'shared':   # two info servers on one topic, each naming its own mask
+                self.info_pub2 = self.create_publisher(CostmapFilterInfo, f'{ns}/costmap_filter_info', latched)
+                self.info_pub2.publish(CostmapFilterInfo(type=1, filter_mask_topic=f'{ns}/speed_mask'))
+            if cfg['filter'] == 'mask_is_map':   # the mask server was given the navigation map
+                grid = OccupancyGrid()
+                grid.info.width, grid.info.height, grid.info.resolution = 4, 2, 0.05
+                grid.data = [0, 100, 100, 0, -1, 0, 100, 0]
+                self.mask_pub = self.create_publisher(OccupancyGrid, f'{ns}/keepout_mask', latched)
+                self.map_pub = self.create_publisher(OccupancyGrid, f'{ns}/map', latched)
+                self.mask_pub.publish(grid); self.map_pub.publish(grid)
             if cfg['filter'] == 'ok':
                 self.mask_pub = self.create_publisher(OccupancyGrid, f'{ns}/keepout_mask', latched)
                 self.mask_pub.publish(OccupancyGrid())
@@ -303,6 +313,24 @@ def test_filter_without_mask_publisher_is_flagged():
 def test_filter_with_mask_is_fine():
     codes, rc, out = run({'cmd': 'move', 'filter': 'ok'})
     assert 'FILTER_NO_MASK' not in codes and 'HEALTHY' in codes, out
+
+
+@needs_nav2_msgs
+def test_two_filters_on_one_info_topic_are_flagged():
+    codes, rc, out = run({'cmd': 'move', 'filter': 'shared'})
+    assert 'FILTER_INFO_SHARED' in codes, out
+
+
+@needs_nav2_msgs
+def test_filter_mask_equal_to_the_map_is_flagged():
+    codes, rc, out = run({'cmd': 'move', 'filter': 'mask_is_map'})
+    assert 'FILTER_MASK_IS_MAP' in codes, out
+
+
+@needs_nav2_msgs
+def test_single_filter_is_not_flagged_as_shared():
+    codes, rc, out = run({'cmd': 'move', 'filter': 'ok'})
+    assert 'FILTER_INFO_SHARED' not in codes and 'FILTER_MASK_IS_MAP' not in codes, out
 
 
 def test_learn_then_baseline_flags_a_slowed_scan(tmp_path):

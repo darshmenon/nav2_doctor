@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- New `FILTER_INFO_SHARED` warning: one `CostmapFilterInfo` topic announces more than one mask topic, so filters sharing an info topic overwrite each other (navigation2 #3801). New `FILTER_MASK_IS_MAP` warning: a filter mask grid is identical to the `/map` grid, i.e. the mask server was given the navigation map (navigation2 #4892). Unit-tested and run against fake publishers; not yet run on a live Nav2 stack.
 - Fix: continuous mode now waits 5 s before its first report. The first reports ran before subscriptions and service discovery were up and raised false `TF_NONE`, `SCAN_FRAME_NO_TF`, `NO_MAP_ODOM`, `SCAN_NONE`, `ODOM_NONE`, `CLOCK_SKEW` and `NODE_MISSING`. `--once` and `--ready` are unchanged. Not yet re-run against a live Nav2 stack.
 
 ## 0.8.1

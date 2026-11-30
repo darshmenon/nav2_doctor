@@ -96,6 +96,7 @@ ros2 run nav2_doctor nav2_doctor --ready            # pre-flight: hints + READY 
 | `MAP_STALL` | warn | the robot was commanded to move but the free area of `/map` did not grow over about a minute |
 | `INFLATION_SMALL` | warn | the local costmap's inflation radius is smaller than the robot radius |
 | `FILTER_NO_MASK` / `FILTER_NO_INFO` | warn | a costmap filter (keepout, speed zone) is configured but its mask, or its filter info, is not published |
+| `FILTER_INFO_SHARED` / `FILTER_MASK_IS_MAP` | warn | two filters announce their masks on one filter info topic and overwrite each other, or a filter mask grid is identical to the `/map` grid (mask server given the wrong yaml) |
 | `LOG_NO_PROGRESS` / `LOG_PLAN_FAILED` / `LOG_TF_LOOKUP` / `LOG_SENSOR_OUT_OF_BOUNDS` / `LOG_LOOP_SLOW` | warn | a Nav2 node logged that it failed to make progress, could not make a path, could not look up a transform, has a sensor outside the costmap, or missed its control rate |
 | `NO_NAV2_VISIBLE` | warn | no Nav2 nodes or topics are visible (wrong domain or namespace) |
 
