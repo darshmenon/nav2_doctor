@@ -212,6 +212,22 @@ def test_wrong_namespace_sees_nothing():
     assert 'TF_NONE' in codes and rc == 1, out
 
 
+def test_continuous_mode_waits_for_warmup():
+    _domain[0] += 1
+    env = dict(os.environ, ROS_DOMAIN_ID=str(_domain[0]), PYTHONPATH=ROOT + os.pathsep + os.environ.get('PYTHONPATH', ''))
+    t0 = time.monotonic()
+    p = subprocess.Popen([sys.executable, '-m', 'nav2_doctor.doctor', '--json', '--period', '1'],
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env, cwd=ROOT)
+    killer = threading.Timer(30, p.kill)
+    killer.start()
+    try:
+        first = p.stdout.readline()
+        waited = time.monotonic() - t0
+    finally:
+        killer.cancel(); p.kill(); p.wait()
+    assert 'TF_NONE' in first and waited >= 5.0, (waited, first)
+
+
 def test_version_flag():
     p = subprocess.run([sys.executable, '-m', 'nav2_doctor.doctor', '--version'],
                        capture_output=True, text=True, cwd=ROOT)

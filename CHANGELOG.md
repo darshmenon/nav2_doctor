@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Fix: continuous mode now waits 5 s before its first report. The first reports ran before subscriptions and service discovery were up and raised false `TF_NONE`, `SCAN_FRAME_NO_TF`, `NO_MAP_ODOM`, `SCAN_NONE`, `ODOM_NONE`, `CLOCK_SKEW` and `NODE_MISSING`. `--once` and `--ready` are unchanged. Not yet re-run against a live Nav2 stack.
 
 ## 0.8.1
 - README adds a quickstart and a comparison; PyPI page images fixed. No code changes.

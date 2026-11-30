@@ -20,6 +20,7 @@ STALE_S = 2.0          # a stream is "stale" if silent this long
 NAV_STALE_S = 1.0      # controller output silence while FollowPath runs (controllers publish at ~20 Hz)
 FLAP_WINDOW_S = 30.0   # goal-flapping look-back
 STARTUP_S = 60.0       # grace period before inactive nodes count as errors
+WARMUP_S = 5.0        # periodic reports wait this long: subscriptions and service discovery are not up yet
 LIFECYCLE_TIMEOUT_S = 6.0  # get_state unanswered this long (two polls) => NODE_UNRESPONSIVE
 FLAP_COUNT = 4         # goals cancelled/aborted inside the window => flapping
 PROGRESS_S = 15.0      # goal active this long with no movement => NO_PROGRESS
@@ -1029,7 +1030,7 @@ def main(argv=None):
             if args.ready is not None and not args.json:
                 print(readiness_verdict(found), flush=True)
             raise SystemExit
-        if not args.once:
+        if not args.once and clock() - start >= WARMUP_S:
             report()
     node.create_timer(args.once or args.period, tick)
     node.get_logger().info(f'watching {ns or "/"} - Ctrl+C to stop')
