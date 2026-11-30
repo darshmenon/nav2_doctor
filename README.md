@@ -4,7 +4,29 @@
 [![ROS 2](https://img.shields.io/badge/ROS%202-Humble%20%7C%20Jazzy%20%7C%20Lyrical-blue)](https://docs.ros.org/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green)](LICENSE)
 
-**Why isn't my robot moving?** Attach to a running Nav2 stack and get a one-line cause. It is read-only: it subscribes to topics and asks lifecycle nodes for their state, and never publishes or changes anything.
+**Use it when** your robot is not moving with Nav2 (the ROS 2 navigation software) and you don't know where to look.
+
+**What it does:** run it next to the running robot or sim. It checks transforms (TF, the live positions of the map, robot and sensors), sensor data, whether the Nav2 programs are active, and the velocity commands (`cmd_vel`). It sends no commands and changes nothing: it listens to topics and asks Nav2 for its state and a few settings. The only thing it can publish is an optional status report (`--diagnostics`).
+
+**What you get back:** a list of findings, each with a code, pointing at the likely cause. A real report, 3.5 s after the sim bridge was frozen:
+
+```
+ERROR [TF_EDGE_STALE] transform odom->base_link stopped 3.5s ago while other TF is alive
+ERROR [ODOM_STALE] odometry silent for 3.5s
+ERROR [SCAN_STALE] laser scan silent for 3.5s
+ERROR [COSTMAP_STALE] local costmap not updating (3.8s) - usually a TF or scan problem upstream
+```
+
+**First command,** with your robot or sim running (more in [Install](#install)):
+
+```bash
+source /opt/ros/humble/setup.bash               # use your distro
+/usr/bin/python3 -m venv --system-site-packages ~/doctor-venv && source ~/doctor-venv/bin/activate   # the Python your ROS uses
+pip install nav2_doctor
+nav2_doctor --once 10 --hints                   # watch for 10 s, then one report with next steps
+```
+
+Exit code 1 means it found an error.
 
 ![nav2_doctor catching a frozen TF tree and a Nav2 lifecycle that never came up](docs/demo.gif)
 
@@ -13,19 +35,6 @@
 Born in [rosnav](https://github.com/darshmenon/rosnav), a ROS 2 Nav2 stack with SLAM, frontier exploration and multi-robot fleets; rosnav ships this as `scripts/nav2_doctor.py` and tested it on its live Gazebo maze sim.
 
 Part of [ros2-doctor-tools](https://github.com/darshmenon/ros2-doctor-tools), an index of my ROS 2 diagnosis, fault injection and evaluation tools.
-
-## Try it in 30 seconds
-
-With your robot or sim running, in a terminal:
-
-```bash
-source /opt/ros/$ROS_DISTRO/setup.bash          # or your distro's path
-python3 -m venv --system-site-packages ~/doctor-venv && source ~/doctor-venv/bin/activate
-pip install nav2_doctor
-nav2_doctor --once 10                          # watch for 10 s, then one report
-```
-
-It only reads from the running system. Exit code 1 means it found an error.
 
 ## Install
 
@@ -55,15 +64,6 @@ ros2 run nav2_doctor nav2_doctor --once 5        # watch 5 s, print one report, 
 ros2 run nav2_doctor nav2_doctor --ready            # pre-flight: hints + READY / NOT READY verdict, exit 1 if not ready
 ```
 
-A real report, 3.5 s after the sim bridge was frozen:
-
-```
-ERROR [TF_EDGE_STALE] transform odom->base_link stopped 3.5s ago while other TF is alive
-ERROR [ODOM_STALE] odometry silent for 3.5s
-ERROR [SCAN_STALE] laser scan silent for 3.5s
-ERROR [COSTMAP_STALE] local costmap not updating (3.8s) - usually a TF or scan problem upstream
-```
-
 ## What it checks
 
 | Code | Level | Means |
@@ -86,6 +86,18 @@ ERROR [COSTMAP_STALE] local costmap not updating (3.8s) - usually a TF or scan p
 | `SPEED_LIMIT_UNHEARD` | warn | a speed limit is published on a topic `controller_server` does not subscribe to, so speed zones have no effect |
 | `FILTER_BELOW_MIN_SPEED` | warn | a speed mask can limit DWB's max speed under its minimum speed, so motions (or all samples) are rejected |
 | `CMD_ZERO` / `NO_CMD_VEL` | error | a goal is active but `cmd_vel` is zero or absent |
+| `NO_CMD_SUBSCRIBER` | error | `cmd_vel` is being published but nothing subscribes to it |
+| `CMD_NO_MOTION` | error | `cmd_vel` has been non-zero for 5 s but odometry shows no movement |
+| `SCAN_FRAME_NO_TF` | error | the laser's frame has no transform path to the robot base |
+| `SCAN_TF_AHEAD` | warn | scan time stamps are more than 0.5 s ahead of the newest odometry transform |
+| `CLOCK_SKEW` | warn | transform time stamps differ from the clock (sim time when `/clock` is live) by more than 1 s |
+| `IDLE_NO_GOALS` | warn | the stack has been up for a while (45 s or the startup grace, whichever is longer), no goal was seen and the robot was never commanded |
+| `RECOVERY_LOOP` | warn | 3 or more recovery behaviours (spin, back up, wait, clear costmap) within 60 s |
+| `MAP_STALL` | warn | the robot was commanded to move but the free area of `/map` did not grow over about a minute |
+| `INFLATION_SMALL` | warn | the local costmap's inflation radius is smaller than the robot radius |
+| `FILTER_NO_MASK` / `FILTER_NO_INFO` | warn | a costmap filter (keepout, speed zone) is configured but its mask, or its filter info, is not published |
+| `LOG_NO_PROGRESS` / `LOG_PLAN_FAILED` / `LOG_TF_LOOKUP` / `LOG_SENSOR_OUT_OF_BOUNDS` / `LOG_LOOP_SLOW` | warn | a Nav2 node logged that it failed to make progress, could not make a path, could not look up a transform, has a sensor outside the costmap, or missed its control rate |
+| `NO_NAV2_VISIBLE` | warn | no Nav2 nodes or topics are visible (wrong domain or namespace) |
 
 Checked servers: `controller_server`, `planner_server`, `bt_navigator`, `behavior_server`, `smoother_server`, `waypoint_follower`. Verified on Humble against a live Gazebo sim (a frozen bridge is caught within about 3 s and clears on recovery) and in CI on Humble and Jazzy against a fake Nav2 graph.
 
@@ -138,10 +150,12 @@ Since then the controller check expects `/cmd_vel_nav` only while the behaviour 
 
 ## Why
 
-When Nav2 sits still, finding the cause means juggling `ros2 topic hz`, `tf2_echo`, `ros2 lifecycle get` and the logs. nav2_doctor runs those checks together. Pair it with [nav2_fault_inject](https://github.com/darshmenon/nav2_fault_inject) to break a stack on purpose and watch the doctor name the cause.
+When Nav2 sits still, finding the cause means juggling `ros2 topic hz`, `tf2_echo`, `ros2 lifecycle get` and the logs. nav2_doctor runs those checks together. Pair it with [nav2_fault_inject](https://github.com/darshmenon/nav2_fault_inject) to break a stack on purpose and see what the doctor reports.
 
 ## Limits
 
+- **Real bugs are harder than injected faults.** v0.8.0 was tried against 5 publicly reported Nav2 problems, re-created on a Humble Gazebo sim. 3 reproduced; on those it scored 0 hits, 1 partial and 2 misses: it missed a keepout mask server loading the wrong map ([#4892](https://github.com/ros-navigation/navigation2/issues/4892)) and two costmap filters sharing one info topic ([#3801](https://github.com/ros-navigation/navigation2/issues/3801)), and for costmap parameters that were silently not applied ([#4011](https://github.com/ros-navigation/navigation2/issues/4011)) it flagged the affected costmap, not the cause. The other 2 did not reproduce and are not scored. All 5 no-fault control runs raised at least one warning and none raised an error. Hand-picked cases, one run each.
+- A report without errors does not prove the stack is fine.
 - Thresholds are tunable with `--stale`, `--flap-count`, `--flap-window`, `--progress-time`, `--progress-dist`, `--progress-yaw` (turning in place counts as movement).
 - The costmap check needs `/local_costmap/costmap`; the goal checks need `navigate_to_pose`.
 - One robot per run; use `--ns` once per robot.
@@ -149,9 +163,9 @@ When Nav2 sits still, finding the cause means juggling `ros2 topic hz`, `tf2_ech
 
 ## Roadmap
 
-- repeating recovery behaviours; AMCL covariance too high
-- a map-distortion check (`map->odom` yaw ramp); inert costmap filters are done (`FILTER_NO_MASK`, `FILTER_NO_INFO`)
-- multi-robot auto-discovery; ERROR lines from `/rosout` tied to the cause
+- a map-distortion check (`map->odom` yaw ramp)
+- multi-robot auto-discovery
+- tie `/rosout` log lines to the finding they explain (today they are separate `LOG_*` warnings)
 - a live Jazzy test
 
 Build: `colcon build --packages-select nav2_doctor`. Tests: `python3 -m pytest test` (unit tests need no ROS; the integration tests run the real CLI against a fake Nav2 graph when ROS 2 is sourced).
