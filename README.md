@@ -71,6 +71,10 @@ timeline (each code, when it first and last appeared). Record `/tf /tf_static /o
 the full set of checks. `--learn 1 --bag healthy_bag/` learns a baseline from a healthy recording. `--once`, `--ready`
 and `--diagnostics` are for live robots and cannot be combined with `--bag`.
 
+`--bag-plot timeline.png` also draws the timeline as a picture (one row per code, red for errors, amber for warnings; needs matplotlib). This one is from a synthetic 30 s bag where `/tf` stops at 8 s:
+
+![timeline of findings from a bag replay](docs/bag_timeline.png)
+
 ## What it checks
 
 | Code | Level | Means |

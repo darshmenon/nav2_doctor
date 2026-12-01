@@ -107,13 +107,17 @@ class Timeline:
     def __init__(self):
         self.codes = {}    # code -> {'level', 'first', 'last', 'reports', 'msg'}
         self.reports = 0
+        self.offsets = []  # seconds into the bag of every report
+        self.hits = {}     # code -> offsets of the reports that contained it
 
     def add(self, found, offset):
         self.reports += 1
+        self.offsets.append(offset)
         for f in found:
             if f.level == 'OK':
                 continue
             e = self.codes.setdefault(f.code, {'level': f.level, 'first': offset, 'last': offset, 'reports': 0, 'msg': f.msg})
+            self.hits.setdefault(f.code, []).append(offset)
             e['last'], e['msg'] = offset, f.msg
             e['reports'] += 1
             if f.level == 'ERROR':
@@ -127,6 +131,31 @@ class Timeline:
             rows.append(f'  {e["level"]:5} {code:<22} first {e["first"]:7.1f}s  last {e["last"]:7.1f}s'
                         f'  in {e["reports"]} report(s)')
         return '\n'.join(rows)
+
+    def plot(self, path, title='nav2_doctor bag replay'):
+        """One row per code, a mark for every report that contained it (red = ERROR, amber = WARN)."""
+        try:
+            import matplotlib
+            matplotlib.use('Agg')
+            import matplotlib.pyplot as plt
+        except ImportError as e:
+            raise SystemExit('--bag-plot needs matplotlib (pip install matplotlib)') from e
+        rows = sorted(self.codes, key=lambda c: self.codes[c]['first'])
+        fig, ax = plt.subplots(figsize=(9, 0.5 * max(len(rows), 1) + 1.6))
+        step = (self.offsets[1] - self.offsets[0]) if len(self.offsets) > 1 else 1.0
+        for i, code in enumerate(rows):
+            colour = '#d62728' if self.codes[code]['level'] == 'ERROR' else '#e0a100'
+            ax.broken_barh([(x - step / 2, step) for x in self.hits[code]], (i - 0.35, 0.7), facecolors=colour)
+        ax.set_yticks(range(len(rows)))
+        ax.set_yticklabels(rows, fontsize=8)
+        ax.invert_yaxis()
+        ax.set_xlim(0, max(self.offsets) if self.offsets else 1)
+        ax.set_xlabel('seconds into the bag')
+        ax.set_title(title if rows else title + ': no warnings or errors', fontsize=10)
+        ax.grid(axis='x', alpha=0.3)
+        fig.tight_layout()
+        fig.savefig(path, dpi=120)
+        plt.close(fig)
 
     def as_dict(self):
         return {'reports': self.reports, 'codes': self.codes}
@@ -154,7 +183,7 @@ def open_bag(path):
     return gen(), types
 
 
-def run(d, path, ns='', period=2.0, as_json=False, hints=False, learn_to=None, out=sys.stdout):
+def run(d, path, ns='', period=2.0, as_json=False, hints=False, learn_to=None, out=sys.stdout, plot_to=None):
     """Replay `path` through Doctor `d`. Returns the exit code (1 if the last report has an ERROR)."""
     from rclpy.serialization import deserialize_message
     from rosidl_runtime_py.utilities import get_message
@@ -215,6 +244,9 @@ def run(d, path, ns='', period=2.0, as_json=False, hints=False, learn_to=None, o
         bl.save(learned, learn_to)
         print(f'learned {len(learned)} streams -> {learn_to}: ' +
               ', '.join(f'{k} {v["hz"]:g} Hz' for k, v in sorted(learned.items())), file=out, flush=True)
+    if plot_to:
+        tl.plot(plot_to)
+        print(f'wrote {plot_to}', file=sys.stderr)
     if as_json:
         print(json.dumps({'timeline': tl.as_dict()}), file=out, flush=True)
     else:

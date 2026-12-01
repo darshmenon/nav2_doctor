@@ -96,3 +96,13 @@ def test_healthy_bag_has_no_errors(bagdir):
     _write_bag(p, tf_until=99)
     code, text = _run(p)
     assert code == 0, text
+
+
+def test_timeline_plot_is_written(bagdir):
+    pytest.importorskip('matplotlib')
+    p = f'{bagdir}/b'
+    _write_bag(p, tf_until=8)
+    png = f'{bagdir}/t.png'
+    _run(p, plot_to=png)
+    with open(png, 'rb') as f:
+        assert f.read(8) == b'\x89PNG\r\n\x1a\n'

@@ -766,6 +766,8 @@ def main(argv=None):
     ap.add_argument('--bag', metavar='DIR', default=None,
                     help='replay a rosbag2 recording through the checks instead of watching a live robot; '
                          'combine with --learn to learn a baseline from a healthy bag')
+    ap.add_argument('--bag-plot', metavar='PNG', default=None,
+                    help='with --bag: also draw the timeline of findings as a PNG (needs matplotlib)')
     ap.add_argument('--ready', nargs='?', type=float, const=10.0, default=None, metavar='SECS',
                     help='pre-flight: watch SECS (default 10), print hints and a READY / NOT READY verdict; '
                          'exit 1 if not ready (lifecycle nodes must already be active)')
@@ -773,6 +775,8 @@ def main(argv=None):
     if args.ready is not None:
         args.once, args.hints, args.startup_grace = args.ready, True, 0.0
 
+    if args.bag_plot and not args.bag:
+        ap.error('--bag-plot needs --bag')
     if args.bag:
         for flag, bad in (('--once', args.once), ('--ready', args.ready is not None), ('--diagnostics', args.diagnostics)):
             if bad:
@@ -808,7 +812,7 @@ def main(argv=None):
     if args.bag:
         from nav2_doctor import bagreplay
         return bagreplay.run(d, args.bag, args.ns, args.period, args.json, args.hints,
-                             args.baseline_file if args.learn else None)
+                             args.baseline_file if args.learn else None, plot_to=args.bag_plot)
     if args.learn:
         args.once = args.learn
     clock = time.monotonic
