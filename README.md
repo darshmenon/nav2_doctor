@@ -62,7 +62,14 @@ ros2 run nav2_doctor nav2_doctor                 # live, a report every 2 s
 ros2 run nav2_doctor nav2_doctor --ns robot1     # a namespaced robot
 ros2 run nav2_doctor nav2_doctor --once 5        # watch 5 s, print one report, exit 1 if any ERROR (for CI)
 ros2 run nav2_doctor nav2_doctor --ready            # pre-flight: hints + READY / NOT READY verdict, exit 1 if not ready
+ros2 run nav2_doctor nav2_doctor --bag my_bag/      # replay a rosbag2 recording, ends with a timeline of what went wrong and when
 ```
+
+`--bag DIR` runs a recording through the same checks at full speed, using the bag's own timestamps, and ends with a
+timeline (each code, when it first and last appeared). Record `/tf /tf_static /odom /scan /cmd_vel /map
+/local_costmap/costmap /navigate_to_pose/_action/status /behavior_tree_log /clock /rosout` (and `/amcl_pose`) to get
+the full set of checks. `--learn 1 --bag healthy_bag/` learns a baseline from a healthy recording. `--once`, `--ready`
+and `--diagnostics` are for live robots and cannot be combined with `--bag`.
 
 ## What it checks
 
@@ -160,6 +167,7 @@ When Nav2 sits still, finding the cause means juggling `ros2 topic hz`, `tf2_ech
 - Thresholds are tunable with `--stale`, `--flap-count`, `--flap-window`, `--progress-time`, `--progress-dist`, `--progress-yaw` (turning in place counts as movement).
 - The costmap check needs `/local_costmap/costmap`; the goal checks need `navigate_to_pose`.
 - One robot per run; use `--ns` once per robot.
+- Bag replay cannot run the checks that need a live graph: node lifecycle state, costmap parameters, who subscribes to `cmd_vel`, costmap filter publishers and speed-limit subscribers. Those stay silent. Tested on small synthetic bags, not yet on a recording from a real robot.
 - Reports to the terminal (text or `--json`); `--diagnostics` also publishes a `DiagnosticArray` on `/diagnostics` (`/<ns>/diagnostics` with `--ns`).
 
 ## Roadmap

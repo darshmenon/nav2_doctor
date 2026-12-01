@@ -763,6 +763,9 @@ def main(argv=None):
                     help='minimum rate for any topic, e.g. --min-rate /scan:10 (repeatable); names without a leading slash '
                          'go under --ns. Needs one window (6 s, longer below 0.83 Hz) before it reports')
     ap.add_argument('--baseline', action='store_true', help='also flag streams far slower or faster than the learned baseline')
+    ap.add_argument('--bag', metavar='DIR', default=None,
+                    help='replay a rosbag2 recording through the checks instead of watching a live robot; '
+                         'combine with --learn to learn a baseline from a healthy bag')
     ap.add_argument('--ready', nargs='?', type=float, const=10.0, default=None, metavar='SECS',
                     help='pre-flight: watch SECS (default 10), print hints and a READY / NOT READY verdict; '
                          'exit 1 if not ready (lifecycle nodes must already be active)')
@@ -770,8 +773,13 @@ def main(argv=None):
     if args.ready is not None:
         args.once, args.hints, args.startup_grace = args.ready, True, 0.0
 
-    rclpy.init(args=ros_args)
-    node = Node('nav2_doctor')
+    if args.bag:
+        for flag, bad in (('--once', args.once), ('--ready', args.ready is not None), ('--diagnostics', args.diagnostics)):
+            if bad:
+                ap.error(f'{flag} watches a live robot and cannot be combined with --bag')
+    if args.bag is None:
+        rclpy.init(args=ros_args)
+        node = Node('nav2_doctor')
     d = Doctor(args.startup_grace, args.stale, args.flap_window, args.flap_count,
                args.progress_time, args.progress_dist, args.progress_yaw)
     ns = ('/' + args.ns.strip('/')) if args.ns else ''
@@ -797,6 +805,10 @@ def main(argv=None):
             ap.error(str(e))
         print('[nav2_doctor] minimum rates: ' + ', '.join(f'{t}={h:g} Hz' for t, h in sorted(d.min_rates.floors.items())),
               file=sys.stderr, flush=True)
+    if args.bag:
+        from nav2_doctor import bagreplay
+        return bagreplay.run(d, args.bag, args.ns, args.period, args.json, args.hints,
+                             args.baseline_file if args.learn else None)
     if args.learn:
         args.once = args.learn
     clock = time.monotonic
