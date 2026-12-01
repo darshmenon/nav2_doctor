@@ -23,7 +23,11 @@ def _write_bag(path, tf_until, seconds=20, hz=10):
     w.open(rosbag2_py.StorageOptions(uri=path, storage_id='sqlite3'), rosbag2_py.ConverterOptions('', ''))
     for name, typ in (('/tf', 'tf2_msgs/msg/TFMessage'), ('/odom', 'nav_msgs/msg/Odometry'),
                       ('/scan', 'sensor_msgs/msg/LaserScan')):
-        w.create_topic(rosbag2_py.TopicMetadata(name=name, type=typ, serialization_format='cdr'))
+        try:
+            meta = rosbag2_py.TopicMetadata(name=name, type=typ, serialization_format='cdr')
+        except TypeError:     # Jazzy and later take an id first
+            meta = rosbag2_py.TopicMetadata(0, name, typ, 'cdr')
+        w.create_topic(meta)
     base = 1_700_000_000
     for i in range(seconds * hz):
         t = i / hz
