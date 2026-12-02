@@ -74,6 +74,7 @@ class Replayer:
             d.amcl(m.pose.covariance[0], m.pose.covariance[7], t)
         elif topic == f'{ns}/scan':
             d.seen('scan', t)
+            d.scan_min(m.ranges, t)
             d.stamps(scan=m.header.stamp.sec + m.header.stamp.nanosec / 1e9, scan_frame=m.header.frame_id)
         elif topic == f'{ns}/local_costmap/costmap':
             d.seen('local_costmap', t)

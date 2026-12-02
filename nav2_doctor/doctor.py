@@ -32,6 +32,7 @@ MAP_ACTIVE_S = 10.0    # seconds of non-zero cmd_vel in the window before an unc
 MAP_RESET_CELLS = 500    # free cells lost at once (and over half the map) = a reset, not a stall
 SCAN_LEAD_S = 0.5      # scan stamps this far ahead of the newest odom TF => SCAN_TF_AHEAD
 IDLE_S = 45.0          # stack up this long, no goal ever seen and robot never commanded => IDLE_NO_GOALS
+BLOCK_M = 0.6          # nearest scan return closer than this while commanded and not moving => report 'blocked'
 DRIVE_S = 5.0         # cmd_vel non-zero this long with no odom movement => CMD_NO_MOTION
 SKEW_S = 1.0           # TF stamp vs wall clock difference that counts as clock skew
 
@@ -195,6 +196,8 @@ class Doctor:
         self.cmd_secs = set()       # whole seconds in which cmd_vel was non-zero
         self.scan_stamp = None      # newest scan header stamp (s)
         self.scan_frame = None      # frame_id of the newest scan
+        self.scan_near = None       # nearest finite scan return (m)
+        self.scan_near_t = None     # when it was seen
         self.tf_stamp = None        # newest odom->base TF header stamp (s)
         self.ever_goal = False      # a goal was ever active/cancelled/aborted
         self.filter_infos = {}      # CostmapFilterInfo topic -> {'mask': mask topic, 'since': first seen}
@@ -331,6 +334,12 @@ class Doctor:
                 self.cmd_since = now
         else:
             self.cmd_since = None
+
+    def scan_min(self, rng, now):
+        """Nearest finite scan return (m) with the time it was seen."""
+        r = [x for x in rng if x == x and 0.0 < x < float('inf')]
+        if r:
+            self.scan_near, self.scan_near_t = min(r), now
 
     def stamps(self, scan=None, tf=None, scan_frame=None):
         if scan_frame is not None:
@@ -536,9 +545,13 @@ class Doctor:
             if len(win) >= 2 and win[0][0] - (now - DRIVE_S) < self.stale_s:
                 moved, turned = self._moved(win)
                 if moved < self.progress_m and turned < self.progress_yaw:
+                    if self.scan_near is not None and now - self.scan_near_t < self.stale_s and self.scan_near < BLOCK_M:
+                        why = (f'robot is blocked: nearest scan return {self.scan_near:.2f}m while cmd_vel is non-zero '
+                               '(wedged against an obstacle, or recovering)')
+                    else:
+                        why = 'chassis/driver not obeying, e-stop, or odom frozen'
                     f.append(Finding('ERROR', 'CMD_NO_MOTION',
-                                     f'cmd_vel non-zero for {now - self.cmd_since:.0f}s but odom moved {moved:.2f}m - '
-                                     'chassis/driver not obeying, e-stop, or odom frozen'))
+                                     f'cmd_vel non-zero for {now - self.cmd_since:.0f}s but odom moved {moved:.2f}m - {why}'))
 
         if (not self.ever_goal and self.last_cmd_nonzero is None and age_tf is not None
                 and age_tf <= self.stale_s and self.started is not None
@@ -872,7 +885,7 @@ def main(argv=None):
     node.create_subscription(Odometry, f'{ns}/odom', lambda m: d.pose(m.pose.pose.position.x, m.pose.pose.position.y, clock(), yaw_of(m.pose.pose.orientation)), sd)
     node.create_subscription(PoseWithCovarianceStamped, f'{ns}/amcl_pose',
                              lambda m: d.amcl(m.pose.covariance[0], m.pose.covariance[7], clock()), rel)
-    node.create_subscription(LaserScan, f'{ns}/scan', lambda m: (d.seen('scan', clock()), d.stamps(scan=m.header.stamp.sec + m.header.stamp.nanosec / 1e9, scan_frame=m.header.frame_id)), sd)
+    node.create_subscription(LaserScan, f'{ns}/scan', lambda m: (d.seen('scan', clock()), d.scan_min(m.ranges, clock()), d.stamps(scan=m.header.stamp.sec + m.header.stamp.nanosec / 1e9, scan_frame=m.header.frame_id)), sd)
     node.create_subscription(OccupancyGrid, f'{ns}/local_costmap/costmap',
                              lambda m: d.seen('local_costmap', clock()), rel)
     from rclpy.qos import DurabilityPolicy

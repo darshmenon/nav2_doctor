@@ -301,6 +301,25 @@ def test_cmd_no_motion():
     assert 'CMD_NO_MOTION' in codes(d, 7.9)
 
 
+def _stuck(range_m):
+    d = healthy()
+    for i in range(0, 80):
+        t = i * 0.1
+        d.tf('map', 'odom', t); d.tf('odom', 'base_link', t); d.seen('scan', t); d.scan_min([range_m, 5.0], t)
+        d.cmd(0.2, 0, t); d.pose(0.0, 0.0, t)
+    return [x for x in d.diagnose(7.9) if x.code == 'CMD_NO_MOTION']
+
+
+def test_cmd_no_motion_blocked_by_obstacle():
+    f = _stuck(0.4)
+    assert f and 'blocked' in f[0].msg and '0.40m' in f[0].msg
+
+
+def test_cmd_no_motion_no_obstacle_keeps_driver_text():
+    f = _stuck(3.0)
+    assert f and 'chassis/driver' in f[0].msg
+
+
 def test_cmd_with_motion_ok():
     d = healthy()
     for i in range(0, 80):
