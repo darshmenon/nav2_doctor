@@ -75,6 +75,10 @@ and `--diagnostics` are for live robots and cannot be combined with `--bag`.
 
 ![timeline of findings from a bag replay](docs/bag_timeline.png)
 
+The same replay as an animation, one report per frame (made by `docs/make_bag_gif.py`):
+
+![animated bag replay](docs/bag_replay.gif)
+
 ## What it checks
 
 | Code | Level | Means |
