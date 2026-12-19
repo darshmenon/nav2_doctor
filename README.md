@@ -176,6 +176,7 @@ When Nav2 sits still, finding the cause means juggling `ros2 topic hz`, `tf2_ech
 - The costmap check needs `/local_costmap/costmap`; the goal checks need `navigate_to_pose`.
 - One robot per run; use `--ns` once per robot.
 - Bag replay cannot run the checks that need a live graph: node lifecycle state, costmap parameters, who subscribes to `cmd_vel`, costmap filter publishers and speed-limit subscribers. Those stay silent. Tested on small synthetic bags, not yet on a recording from a real robot.
+- Tested on: 2026-12-20, `--bag` replay of a saved rosnav Gazebo corridor run (140 s, simulated robot, `/scan` `/odom` `/tf`, no `/tf_static` recorded). It reported `SCAN_FRAME_NO_TF` throughout, which matches the missing static transforms in that bag, and `IDLE_NO_GOALS` from 62 s. Not a real-robot recording.
 - Reports to the terminal (text or `--json`); `--diagnostics` also publishes a `DiagnosticArray` on `/diagnostics` (`/<ns>/diagnostics` with `--ns`).
 
 ## Roadmap
