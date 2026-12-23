@@ -13,7 +13,7 @@ from nav2_doctor.doctor import Doctor
 rosbag2_py = pytest.importorskip('rosbag2_py')
 
 
-def _write_bag(path, tf_until, seconds=20, hz=10):
+def _write_bag(path, tf_until, seconds=20, hz=10, tf_from=0.0):
     from rclpy.serialization import serialize_message
     from tf2_msgs.msg import TFMessage
     from geometry_msgs.msg import TransformStamped
@@ -32,7 +32,7 @@ def _write_bag(path, tf_until, seconds=20, hz=10):
     for i in range(seconds * hz):
         t = i / hz
         ns = int((base + t) * 1e9)
-        if t < tf_until:
+        if tf_from <= t < tf_until:
             tf = TransformStamped()
             tf.header.frame_id, tf.child_frame_id = 'odom', 'base_link'
             tf.header.stamp.sec, tf.header.stamp.nanosec = base + int(t), int((t % 1) * 1e9)
@@ -106,3 +106,19 @@ def test_timeline_plot_is_written(bagdir):
     _run(p, plot_to=png)
     with open(png, 'rb') as f:
         assert f.read(8) == b'\x89PNG\r\n\x1a\n'
+
+
+def test_no_tf_yet_in_the_first_seconds_is_not_reported(bagdir):
+    # /tf only starts 2.9 s into the recording: the +2 s report used to say TF_NONE (a start-up artifact)
+    p = f'{bagdir}/late'
+    _write_bag(p, tf_until=99, tf_from=2.9)
+    code, text = _run(p)
+    assert 'TF_NONE' not in text and code == 0
+
+
+def test_a_bag_with_no_tf_at_all_still_reports_it(bagdir):
+    p = f'{bagdir}/none'
+    _write_bag(p, tf_until=0)
+    code, text = _run(p)
+    assert 'TF_NONE' in text and code == 1
+

@@ -880,3 +880,53 @@ def test_mask_identical_to_map_is_flagged_and_a_real_mask_is_not():
     assert 'FILTER_MASK_IS_MAP' not in codes(d, 1.0)
     d.filter_mask('/km', [0, 100, 0, 0, 0, 0, 0, 0], '/k', grid_sig(G([0, 100, 0, 0, 0, 0, 0, 0])))
     assert 'FILTER_MASK_IS_MAP' not in codes(d, 1.0)
+
+
+def test_no_cmd_vel_waits_a_moment_after_a_goal_starts():
+    # blocked_bag control: the goal was accepted 0.04 s before the report and the first cmd_vel came 0.06 s later
+    d = Doctor()
+    d.set_goal_active(True, 10.0)
+    assert 'NO_CMD_VEL' not in [x.code for x in d.diagnose(10.04)]
+    assert 'NO_CMD_VEL' in [x.code for x in d.diagnose(12.0)]
+
+
+
+def test_hardware_diagnostics_become_findings():
+    d = Doctor(startup_s=0.0)
+    d.tf('map', 'odom', 99.9); d.tf('odom', 'base_link', 99.9); d.seen('odom', 99.9); d.seen('scan', 99.9)
+    d.hw_status('lidar: temperature', 2, 'too hot', 99.0)
+    d.hw_status('nav2_doctor/NO_PROGRESS', 2, 'ours', 99.0)     # own output is ignored
+    d.hw_status('battery', 0, 'fine', 99.0)
+    f = d.diagnose(99.9)
+    assert [(x.level, x.code) for x in f] == [('ERROR', 'HW_DIAG')] and 'lidar' in f[0].msg
+    assert not d._hw_diag_findings(200.0)        # old entries expire
+
+
+def test_to_json_has_shared_doctor_schema_beside_old_keys():
+    import json
+    from nav2_doctor.doctor import to_json
+    out = json.loads(to_json(Doctor().diagnose(1.0), 'r1', 123.0))
+    assert out['schema_version'] == 1 and out['tool'] == 'nav2_doctor' and out['version']
+    assert out['status'] == 'error' and out['exit_code'] == 1 and out['ok'] is False
+    f = out['findings'][0]
+    assert f['code'] == 'TF_NONE' and f['severity'] == 'error' and f['message'] == f['msg'] and f['evidence'] == {}
+    assert f['level'] == 'ERROR' and 'hint' in f
+
+
+def test_map_walls_lost_is_reported_then_expires():
+    d = Doctor(startup_s=0.0)
+    d.tf('map', 'odom', 99.9); d.tf('odom', 'base_link', 99.9); d.seen('odom', 99.9); d.seen('scan', 99.9)
+    d.map_msg(5000, 90.0, None, 1000)
+    d.map_msg(5200, 95.0, None, 900)          # 10% drop: normal
+    assert 'MAP_WALLS_LOST' not in {x.code for x in d.diagnose(99.9)}
+    d.map_msg(5200, 99.0, None, 400)          # 55% drop at once
+    f = [x for x in d.diagnose(99.9) if x.code == 'MAP_WALLS_LOST']
+    assert f and '900 -> 400' in f[0].msg
+    assert 'MAP_WALLS_LOST' not in {x.code for x in d.diagnose(99.0 + 31)}
+
+
+def test_small_early_maps_do_not_trigger_walls_lost():
+    d = Doctor(startup_s=0.0)
+    d.map_msg(100, 1.0, None, 100)
+    d.map_msg(100, 2.0, None, 10)
+    assert d.map_walls_lost is None

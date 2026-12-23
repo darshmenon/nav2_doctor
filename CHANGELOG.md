@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- New `MAP_WALLS_LOST` warning: `/map` lost 30% or more of its wall cells in one update (needs 200+ wall cells before; shown for 30 s). Unit-tested; also fed from bag replay; not run live.
+- New `HW_DIAG`: WARN/ERROR/STALE entries on `/diagnostics` (`<ns>/diagnostics` with `--ns`) from other nodes and drivers become findings (nav2_doctor's own published entries are ignored; entries older than 10 s expire). Unit-tested; the subscription is not yet run on a live graph.
 - New `--bag-plot PNG` with `--bag`: draws the timeline of findings as a picture (needs matplotlib).
 - New `--bag DIR`: replay a rosbag2 recording through the checks (bag time, no robot needed) and print a timeline of each code's first and last report. With `--learn` it learns a baseline from a bag. Live-graph checks (lifecycle, parameters, cmd_vel subscribers, filter publishers) are not replayed. Tested on synthetic bags only.
 - New `FILTER_INFO_SHARED` warning: one `CostmapFilterInfo` topic announces more than one mask topic, so filters sharing an info topic overwrite each other (navigation2 #3801). New `FILTER_MASK_IS_MAP` warning: a filter mask grid is identical to the `/map` grid, i.e. the mask server was given the navigation map (navigation2 #4892). Unit-tested and run against fake publishers; not yet run on a live Nav2 stack.

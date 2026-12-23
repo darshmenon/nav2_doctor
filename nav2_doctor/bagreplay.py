@@ -79,7 +79,7 @@ class Replayer:
         elif topic == f'{ns}/local_costmap/costmap':
             d.seen('local_costmap', t)
         elif topic == f'{ns}/map':
-            d.map_msg(sum(1 for v in m.data if v == 0), t, dr.grid_sig(m))
+            d.map_msg(sum(1 for v in m.data if v == 0), t, dr.grid_sig(m), sum(1 for v in m.data if v == 100))
         elif topic == f'{ns}/cmd_vel':
             d.cmd(m.linear.x, m.angular.z, t)
         elif topic == f'{ns}/cmd_vel_nav':
@@ -184,7 +184,8 @@ def open_bag(path):
     return gen(), types
 
 
-def run(d, path, ns='', period=2.0, as_json=False, hints=False, learn_to=None, out=sys.stdout, plot_to=None):
+def run(d, path, ns='', period=2.0, as_json=False, hints=False, learn_to=None, out=sys.stdout, plot_to=None,
+        warmup_s=5.0):
     """Replay `path` through Doctor `d`. Returns the exit code (1 if the last report has an ERROR)."""
     from rclpy.serialization import deserialize_message
     from rosidl_runtime_py.utilities import get_message
@@ -225,6 +226,11 @@ def run(d, path, ns='', period=2.0, as_json=False, hints=False, learn_to=None, o
         t = max(t, last_t)               # a bag is ordered by receive time; guard against a bad one
         last_t = t
         while t >= next_report:
+            # a recording starts before the first /tf arrives (blocked_bag2/fault: +2.94 s); reporting TF_NONE/ODOM_NONE
+            # then is a start-up artifact, so skip periodic reports until /tf is seen or warmup_s has passed
+            if d._age('tf', next_report) is None and next_report - t0 < warmup_s:
+                next_report += period
+                continue
             report(next_report)
             next_report += period
         if topic in floors:

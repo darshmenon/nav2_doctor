@@ -20,6 +20,7 @@ STALE_S = 2.0          # a stream is "stale" if silent this long
 NAV_STALE_S = 1.0      # controller output silence while FollowPath runs (controllers publish at ~20 Hz)
 FLAP_WINDOW_S = 30.0   # goal-flapping look-back
 STARTUP_S = 60.0       # grace period before inactive nodes count as errors
+CMD_GRACE_S = 1.5       # after a goal becomes active, wait this long before NO_CMD_VEL / CMD_ZERO
 WARMUP_S = 5.0        # periodic reports wait this long: subscriptions and service discovery are not up yet
 LIFECYCLE_TIMEOUT_S = 6.0  # get_state unanswered this long (two polls) => NODE_UNRESPONSIVE
 FLAP_COUNT = 4         # goals cancelled/aborted inside the window => flapping
@@ -27,6 +28,9 @@ PROGRESS_S = 15.0      # goal active this long with no movement => NO_PROGRESS
 AMCL_COV_MAX = 0.5     # AMCL x/y covariance (m^2) above which localisation is uncertain
 PROGRESS_M = 0.1       # minimum displacement (m) that counts as movement
 PROGRESS_YAW = 0.2     # minimum heading change (rad) that counts as movement (rotating in place)
+MAP_WALLS_MIN = 200    # wall cells before a drop counts (ignore tiny early maps)
+MAP_WALLS_DROP = 0.3   # fraction of wall cells lost between two /map messages that counts as a jump
+MAP_WALLS_HOLD_S = 30.0  # how long MAP_WALLS_LOST stays reported
 MAP_WIN_S = 60.0       # window for MAP_STALL
 MAP_ACTIVE_S = 10.0    # seconds of non-zero cmd_vel in the window before an unchanged map is suspicious
 MAP_RESET_CELLS = 500    # free cells lost at once (and over half the map) = a reset, not a stall
@@ -64,12 +68,14 @@ HINTS = {
     'NO_CMD_VEL': 'controller_server isn\'t producing output; check its log and that the goal checker/plugins loaded',
     'RATE_DROP': 'a stream is much slower than this robot\'s learned normal: check CPU load, a throttled bridge or a degraded driver; re-learn with --learn if the change is intended',
     'RATE_SPIKE': 'a stream is much faster than this robot\'s learned normal: a duplicate publisher or a changed driver setting; re-learn with --learn if intended',
+    'HW_DIAG': 'a node or driver reports a problem on /diagnostics (name and message are in the finding): fix that component first, then re-run',
     'MIN_RATE': 'a topic is below the rate you set with --min-rate: check the publisher\'s CPU load, bridge throttling or driver settings; `ros2 topic hz <topic>`',
     'MIN_RATE_SILENT': 'nothing arrives on a topic named with --min-rate: check the name and namespace, `ros2 topic info <topic> -v` (publisher and QoS)',
     'CMD_ZERO': 'planner or controller failed; check bt_navigator and controller_server logs, clear costmaps',
     'NO_PROGRESS': 'check progress_checker params and for an obstacle; see recovery behaviours in the BT log',
     'AMCL_UNCERTAIN': 'publish /initialpose in RViz, check the map matches the world, and that /scan is reaching AMCL',
     'NO_CMD_SUBSCRIBER': 'remap: `ros2 topic info /cmd_vel -v`; match the driver topic (cmd_vel_smoothed, velocity_smoother)',
+    'MAP_WALLS_LOST': 'the map lost a large share of its wall cells at once: a loop-closure or relocalization jump, a SLAM restart, or a bad scan-to-map match; check the SLAM log and /tf map->odom for a step',
     'MAP_STALL': 'SLAM gets no usable scans: check scan->odom TF errors ("extrapolation"), the scan topic/frame and that SLAM subscribes to the right /scan',
     'SCAN_FRAME_NO_TF': 'publish the lidar mount transform (static_transform_publisher / robot_state_publisher) from base_link to the scan frame_id; compare with `ros2 run tf2_tools view_frames`',
     'SCAN_TF_AHEAD': 'TF is lagging the laser (slow sim / overloaded TF publisher): consumers doing lookup at the scan stamp fail with "extrapolation into the future" - slow the sim down, fix the TF source rate, or let consumers fall back to the latest transform',
@@ -178,6 +184,7 @@ class Doctor:
         self.arrivals = {}       # stream name -> recent receipt times (for baselines)
         self.baseline = None     # learned per-robot rates (see baseline.py), or None
         self.min_rates = None    # min_rate.Monitor for --min-rate topics, or None
+        self.hw_diag = {}        # /diagnostics status name -> (time, level 0-3, message); see hw_status()
         self.tf_edges = {}       # (parent, child) -> last receipt time
         self.static_edges = set()   # (parent, child) from /tf_static: published once, never stale
         self.lifecycle = {}      # node -> state label or None (unreachable)
@@ -193,6 +200,8 @@ class Doctor:
         self.recoveries = []        # times a recovery behaviour started
         self.params = {}            # costmap params: inflation_radius, robot_radius
         self.map_hist = []          # (time, free_cells) per /map message
+        self.map_occ = None         # wall cells in the newest /map
+        self.map_walls_lost = None  # (time, before, after) of the last big wall-cell drop
         self.cmd_secs = set()       # whole seconds in which cmd_vel was non-zero
         self.scan_stamp = None      # newest scan header stamp (s)
         self.scan_frame = None      # frame_id of the newest scan
@@ -349,8 +358,13 @@ class Doctor:
         if tf is not None:
             self.tf_stamp = tf
 
-    def map_msg(self, free_cells, now, sig=None):
+    def map_msg(self, free_cells, now, sig=None, occ_cells=None):
         self.seen('map', now)
+        if occ_cells is not None:
+            last = self.map_occ
+            if last is not None and last >= MAP_WALLS_MIN and occ_cells < last * (1 - MAP_WALLS_DROP):
+                self.map_walls_lost = (now, last, occ_cells)
+            self.map_occ = occ_cells
         self.map_sig = sig
         if self.map_hist:
             last = self.map_hist[-1][1]
@@ -422,11 +436,26 @@ class Doctor:
         if self.baseline:
             from nav2_doctor import baseline as bl
             f.extend(Finding(lv, code, msg) for lv, code, msg in bl.check(self.baseline, self.arrivals, now))
+        hw = self._hw_diag_findings(now)
+        if hw:
+            f = [x for x in f if x.code != 'HEALTHY'] + hw
         if self.min_rates:
             low = self._min_rate_findings(now)
             if low:      # a stated floor that is missed is not a healthy robot
                 f = [x for x in f if x.code != 'HEALTHY'] + low
         return f
+
+    def hw_status(self, name, level, message, now):
+        """Record one DiagnosticStatus from /diagnostics. Our own published findings are ignored."""
+        if not name.startswith('nav2_doctor/'):
+            self.hw_diag[name] = (now, level, message)
+
+    def _hw_diag_findings(self, now, max_age=10.0):
+        out = []
+        for name, (t, level, message) in sorted(self.hw_diag.items()):
+            if level >= 1 and now - t <= max_age:      # 1 WARN, 2 ERROR, 3 STALE
+                out.append(Finding('ERROR' if level == 2 else 'WARN', 'HW_DIAG', f'{name}: {message}'))
+        return out
 
     def _min_rate_findings(self, now):
         starting = self.min_rates.since is None or now - self.min_rates.since < self.startup_s
@@ -505,7 +534,9 @@ class Doctor:
         if self.goal_active:
             a = self._age('cmd_vel', now)
             moving = self.last_cmd_nonzero is not None and now - self.last_cmd_nonzero < self.stale_s
-            if a is None:
+            if self.goal_since is not None and now - self.goal_since < CMD_GRACE_S:
+                pass   # the controller needs a moment after a goal is accepted; blocked_bag control raised NO_CMD_VEL 0.06 s early
+            elif a is None:
                 f.append(Finding('ERROR', 'NO_CMD_VEL', 'goal active but nothing publishes cmd_vel - controller not producing output'))
             elif a >= self.stale_s:
                 # it published before and then went silent (hung / paused / crashed controller): that is NOT a zero command
@@ -565,6 +596,11 @@ class Doctor:
             f.append(Finding('WARN', 'SCAN_TF_AHEAD',
                              f'scan stamps are {self.scan_stamp - self.tf_stamp:.1f}s ahead of the newest odom TF - '
                              'transform lookups at the scan time will fail (extrapolation into the future)'))
+
+        if self.map_walls_lost and now - self.map_walls_lost[0] <= MAP_WALLS_HOLD_S:
+            _, before, after = self.map_walls_lost
+            f.append(Finding('WARN', 'MAP_WALLS_LOST',
+                             f'/map wall cells dropped {before} -> {after} in one update'))
 
         win = [m for m in self.map_hist if now - m[0] <= MAP_WIN_S]
         active = len([t for t in self.cmd_secs if now - t <= MAP_WIN_S])
@@ -697,9 +733,14 @@ def readiness_verdict(findings):
 
 
 def to_json(findings, ns, now_wall):
-    return json.dumps({'time': now_wall, 'ns': ns,
-                       'ok': not any(x.level == 'ERROR' for x in findings),
-                       'findings': [dict(x.__dict__, hint=HINTS.get(x.code)) for x in findings]})
+    from nav2_doctor import _doctor_json as dj
+    out = {'time': now_wall, 'ns': ns,
+           'ok': not any(x.level == 'ERROR' for x in findings),
+           'findings': [dict(x.__dict__, hint=HINTS.get(x.code)) for x in findings]}
+    shared = dj.envelope('nav2_doctor', dj.pkg_version('nav2_doctor'), [(x.level, x.code, x.msg) for x in findings])
+    for old, new in zip(out['findings'], shared['findings']):      # old keys stay; the shared ones go beside them
+        old.update(severity=new['severity'], message=new['message'], evidence=new['evidence'])
+    return json.dumps(dict(out, **{k: v for k, v in shared.items() if k != 'findings'}))
 
 
 def yaw_of(q):
@@ -729,6 +770,10 @@ def speed_limit_graph(node, ns):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if '--scorecard' in argv:
+        from nav2_doctor.scorecard import main as scorecard_main
+        return scorecard_main()
     try:
         import rclpy
     except ImportError:
@@ -781,6 +826,8 @@ def main(argv=None):
                          'combine with --learn to learn a baseline from a healthy bag')
     ap.add_argument('--bag-plot', metavar='PNG', default=None,
                     help='with --bag: also draw the timeline of findings as a PNG (needs matplotlib)')
+    ap.add_argument('--scorecard', action='store_true',
+                    help='no robot: replay the topic symptoms of a nav2_fault_inject pause and print which faults are named')
     ap.add_argument('--ready', nargs='?', type=float, const=10.0, default=None, metavar='SECS',
                     help='pre-flight: watch SECS (default 10), print hints and a READY / NOT READY verdict; '
                          'exit 1 if not ready (lifecycle nodes must already be active)')
@@ -891,7 +938,8 @@ def main(argv=None):
     from rclpy.qos import DurabilityPolicy
     mapq = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
     node.create_subscription(OccupancyGrid, f'{ns}/map',
-                             lambda m: d.map_msg(sum(1 for v in m.data if v == 0), clock(), grid_sig(m)), mapq)
+                             lambda m: d.map_msg(sum(1 for v in m.data if v == 0), clock(), grid_sig(m),
+                                                 sum(1 for v in m.data if v == 100)), mapq)
     node.create_subscription(Twist, f'{ns}/cmd_vel',
                              lambda m: d.cmd(m.linear.x, m.angular.z, clock()), sd)
     node.create_subscription(Twist, f'{ns}/cmd_vel_nav', lambda m: d.cmd_nav(clock()), sd)
@@ -1060,6 +1108,12 @@ def main(argv=None):
             msg.status.append(DiagnosticStatus(level=lvl[x.level], name=f'nav2_doctor/{x.code}',
                                                message=x.msg, hardware_id=args.ns or 'nav2'))
         diag_pub.publish(msg)
+
+    def on_hw_diag(m):
+        for st in m.status:
+            d.hw_status(st.name, int.from_bytes(st.level, 'little') if isinstance(st.level, bytes) else int(st.level),
+                        st.message, clock())
+    node.create_subscription(DiagnosticArray, diagnostics_topic(args.ns), on_hw_diag, 10)
 
     exit_code = [0]
 

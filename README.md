@@ -96,6 +96,8 @@ The same replay as an animation, one report per frame (made by `docs/make_bag_gi
 | `AMCL_UNCERTAIN` | warn | `/amcl_pose` covariance above 0.5 m^2, so the robot is poorly localised |
 | `NO_PROGRESS` | warn | a goal is active but odometry shows the robot hasn't moved (15 s, 0.1 m by default) |
 | `RATE_DROP` / `RATE_SPIKE` | warn | with `--baseline`: a stream runs below half or above double the rate learned by `--learn` |
+| `HW_DIAG` | warn / error | another node or driver reports WARN, STALE or ERROR on `/diagnostics` (hardware status); the finding names the entry |
+| `MAP_WALLS_LOST` | warn | the `/map` lost 30% or more of its wall cells in one update (jump, restart or bad match) |
 | `MIN_RATE` / `MIN_RATE_SILENT` | warn / error | with `--min-rate`: a topic runs more than 5% under its floor, or sends nothing (a warning during the startup grace) |
 | `FILTER_BAD_LIMIT` / `FILTER_MOSTLY_SLOW` | warn | a speed mask has cells Nav2 reads as no limit, or half of it is below 25% speed (often an inverted mask) |
 | `SPEED_LIMIT_UNHEARD` | warn | a speed limit is published on a topic `controller_server` does not subscribe to, so speed zones have no effect |
@@ -187,3 +189,18 @@ When Nav2 sits still, finding the cause means juggling `ros2 topic hz`, `tf2_ech
 - a live Jazzy test
 
 Build: `colcon build --packages-select nav2_doctor`. Tests: `python3 -m pytest test` (unit tests need no ROS; the integration tests run the real CLI against a fake Nav2 graph when ROS 2 is sourced).
+
+## Works well with
+
+| Repo | How |
+|---|---|
+| [rosnav](https://github.com/darshmenon/rosnav) | stack to run it beside |
+| [nav_robot](https://github.com/darshmenon/nav_robot) | small test robot |
+| [nav2_fault_inject](https://github.com/darshmenon/nav2_fault_inject) | cause faults to detect |
+| [ros2-doctor-bench](https://github.com/darshmenon/ros2-doctor-bench) | scores it |
+| [ros2_doctor_mcp](https://github.com/darshmenon/ros2_doctor_mcp) | run from an AI assistant |
+| [nav_robot_cpp](https://github.com/darshmenon/nav_robot_cpp) | uses or checks this repo |
+| [mobile_manip_doctor](https://github.com/darshmenon/mobile_manip_doctor) | uses or checks this repo |
+| [multi-robot-fleet-ros2](https://github.com/darshmenon/multi-robot-fleet-ros2) | uses or checks this repo |
+
+More robotics tools and stacks: [github.com/darshmenon](https://github.com/darshmenon?tab=repositories). If this helps you, a star on the repos you use is appreciated.
