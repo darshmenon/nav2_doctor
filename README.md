@@ -36,6 +36,13 @@ Born in [rosnav](https://github.com/darshmenon/rosnav), a ROS 2 Nav2 stack with 
 
 Part of [ros2-doctor-tools](https://github.com/darshmenon/ros2-doctor-tools), an index of my ROS 2 diagnosis, fault injection and evaluation tools.
 
+## Guides
+
+Longer write-ups on [RoboCloud Hub](https://robocloud-dashboard.vercel.app):
+
+- [Diagnosing a stalled Nav2 robot](https://robocloud-dashboard.vercel.app/learn/blog/nav2-doctor-diagnose-stalled-robot-signals)
+- [Try Nav2 planners in the browser lab](https://robocloud-dashboard.vercel.app/urdf/nav)
+
 ## Install
 
 nav2_doctor needs a ROS 2 environment (Humble, Jazzy or Lyrical; on Lyrical it is checked by CI only): `rclpy` comes from the ROS install, not from PyPI. Source ROS first (`source /opt/ros/<distro>/setup.bash`), then either install it with pip into that same environment or build it in a colcon workspace. Without ROS the command prints a short message and exits with code 2.
